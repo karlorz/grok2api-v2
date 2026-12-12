@@ -195,10 +195,12 @@ class LocalAccountRepository:
         for mode, _column, always_include in _TOKEN_PAYLOAD_QUOTAS:
             remaining = row[f"{mode}_remaining"]
             total = row[f"{mode}_total"]
+            source = row[f"{mode}_source"]
             if always_include or remaining is not None or total is not None:
                 quota[mode] = {
                     "remaining": cls._payload_int(remaining),
                     "total": cls._payload_int(total),
+                    "source": cls._payload_int(source),
                 }
 
         return {
@@ -209,6 +211,10 @@ class LocalAccountRepository:
             "use_count": cls._payload_int(row["usage_use_count"]),
             "fail_count": cls._payload_int(row["usage_fail_count"]),
             "last_used_at": row["last_use_at"],
+            "last_fail_at": row["last_fail_at"],
+            "last_fail_reason": row["last_fail_reason"],
+            "last_sync_at": row["last_sync_at"],
+            "state_reason": row["state_reason"],
             "tags": cls._parse_tags(row["tags"]),
         }
 
@@ -575,7 +581,9 @@ class LocalAccountRepository:
             f"CASE WHEN json_valid({column}) "
             f"THEN json_extract({column}, '$.remaining') END AS {mode}_remaining, "
             f"CASE WHEN json_valid({column}) "
-            f"THEN json_extract({column}, '$.total') END AS {mode}_total"
+            f"THEN json_extract({column}, '$.total') END AS {mode}_total, "
+            f"CASE WHEN json_valid({column}) "
+            f"THEN json_extract({column}, '$.source') END AS {mode}_source"
             for mode, column, _always_include in _TOKEN_PAYLOAD_QUOTAS
         )
         return f"""
@@ -587,6 +595,10 @@ class LocalAccountRepository:
                 usage_use_count,
                 usage_fail_count,
                 last_use_at,
+                last_fail_at,
+                last_fail_reason,
+                last_sync_at,
+                state_reason,
                 {quota_select}
             FROM {_TBL}
             WHERE deleted_at IS NULL

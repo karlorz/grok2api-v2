@@ -109,28 +109,33 @@ class SaveTokensRequest(RootModel[dict[str, list[str | TokenImportItem]]]):
 # ---------------------------------------------------------------------------
 
 def _quota_brief(q: dict) -> dict:
-    """Extract {auto, fast, expert, heavy, console} with only remaining/total from stored quota dict."""
+    """Extract remaining/total/source for each stored quota window."""
     out = {}
-    for mode in ("auto", "fast", "expert", "heavy", "console"):
+    for mode in ("auto", "fast", "expert", "heavy", "grok_4_3", "console"):
         v = q.get(mode)
         if isinstance(v, dict):
             out[mode] = {
                 "remaining": int(v.get("remaining", 0) or 0),
                 "total": int(v.get("total", 0) or 0),
+                "source": int(v.get("source", 0) or 0),
             }
     return out
 
 
 def _serialize_record(r) -> dict:
     return {
-        "token":       r.token,
-        "pool":        r.pool or "basic",
-        "status":      r.status,
-        "quota":       _quota_brief(r.quota) if isinstance(r.quota, dict) else {},
-        "use_count":   r.usage_use_count or 0,
-        "fail_count":  r.usage_fail_count or 0,
-        "last_used_at": r.last_use_at,
-        "tags":        r.tags or [],
+        "token":            r.token,
+        "pool":             r.pool or "basic",
+        "status":           r.status,
+        "quota":            _quota_brief(r.quota) if isinstance(r.quota, dict) else {},
+        "use_count":        r.usage_use_count or 0,
+        "fail_count":       r.usage_fail_count or 0,
+        "last_used_at":     r.last_use_at,
+        "last_fail_at":     r.last_fail_at,
+        "last_fail_reason": r.last_fail_reason,
+        "last_sync_at":     r.last_sync_at,
+        "state_reason":     r.state_reason,
+        "tags":             r.tags or [],
     }
 
 

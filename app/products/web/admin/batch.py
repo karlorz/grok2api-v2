@@ -21,7 +21,7 @@ from app.platform.logging.logger import logger
 from app.platform.runtime.batch import run_batch
 from app.platform.runtime.task import create_task, expire_task, get_task
 from app.control.account.commands import AccountPatch, ListAccountsQuery
-from app.control.account.state_machine import is_manageable
+from app.control.account.state_machine import is_manageable, is_refreshable
 
 if TYPE_CHECKING:
     from app.control.account.refresh import AccountRefreshService
@@ -68,6 +68,13 @@ async def _filter_manageable_tokens(repo: "AccountRepository", tokens: list[str]
     records = await repo.get_accounts(unique_tokens)
     by_token = {r.token: r for r in records}
     return [token for token in unique_tokens if (record := by_token.get(token)) and is_manageable(record)]
+
+
+async def _filter_refreshable_tokens(repo: "AccountRepository", tokens: list[str]) -> list[str]:
+    unique_tokens = list(dict.fromkeys(tokens))
+    records = await repo.get_accounts(unique_tokens)
+    by_token = {r.token: r for r in records}
+    return [token for token in unique_tokens if (record := by_token.get(token)) and is_refreshable(record)]
 
 
 def _json(data: Any, status_code: int = 200) -> Response:
@@ -291,12 +298,12 @@ async def batch_refresh(
         if not tokens:
             raise ValidationError("No tokens provided", param="tokens")
         requested_count = len(tokens)
-        tokens = await _filter_manageable_tokens(repo, tokens)
+        tokens = await _filter_refreshable_tokens(repo, tokens)
         skipped_count = requested_count - len(tokens)
         if skipped_count:
-            logger.info("admin batch refresh skipped non-manageable tokens: skipped_count={}", skipped_count)
+            logger.info("admin batch refresh skipped non-refreshable tokens: skipped_count={}", skipped_count)
     if not tokens:
-        raise ValidationError("No manageable tokens available", param="tokens")
+        raise ValidationError("No refreshable tokens available", param="tokens")
 
     async def _refresh_one(token: str) -> dict:
         result = await refresh_svc.refresh_tokens([token])

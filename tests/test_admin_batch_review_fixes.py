@@ -5,8 +5,10 @@ from pathlib import Path
 
 import orjson
 
-from app.control.account.enums import AccountStatus
-from app.control.account.models import AccountRecord
+from app.control.account.enums import AccountStatus, QuotaSource
+from app.control.account.models import AccountRecord, QuotaWindow
+from app.control.account.refresh import _infer_pool_from_live_windows
+from app.control.account.state_machine import is_manageable, is_refreshable
 from app.control.account.refresh import RefreshResult
 from app.control.account.backends.redis import RedisAccountRepository
 from app.platform.errors import ValidationError
@@ -19,6 +21,7 @@ class _Repo:
         self.records = {
             "active-token": AccountRecord(token="active-token", status=AccountStatus.ACTIVE),
             "disabled-token": AccountRecord(token="disabled-token", status=AccountStatus.DISABLED),
+            "expired-token": AccountRecord(token="expired-token", status=AccountStatus.EXPIRED),
         }
         self.requested_tokens: list[str] = []
 
@@ -73,12 +76,12 @@ class _Redis:
 
 
 class AdminBatchReviewFixTests(unittest.IsolatedAsyncioTestCase):
-    async def test_batch_refresh_filters_non_manageable_explicit_tokens(self):
+    async def test_batch_refresh_explicit_tokens_include_disabled(self):
         repo = _Repo()
         refresh_svc = _RefreshService()
 
         response = await batch_refresh(
-            BatchRequest(tokens=["active-token", "disabled-token"]),
+            BatchRequest(tokens=["active-token", "disabled-token", "expired-token"]),
             async_mode=False,
             all_manageable=False,
             concurrency=None,
@@ -87,17 +90,19 @@ class AdminBatchReviewFixTests(unittest.IsolatedAsyncioTestCase):
         )
 
         body = orjson.loads(response.body)
-        self.assertEqual(repo.requested_tokens, ["active-token", "disabled-token"])
-        self.assertEqual(refresh_svc.refreshed_tokens, ["active-token"])
-        self.assertEqual(body["summary"], {"total": 1, "ok": 1, "fail": 0})
+        self.assertEqual(repo.requested_tokens, ["active-token", "disabled-token", "expired-token"])
+        self.assertEqual(refresh_svc.refreshed_tokens, ["active-token", "disabled-token"])
+        self.assertEqual(body["summary"]["total"], 2)
+        self.assertEqual(body["summary"]["ok"], 2)
+        self.assertEqual(body["summary"]["fail"], 0)
 
-    async def test_batch_refresh_rejects_only_non_manageable_explicit_tokens(self):
+    async def test_batch_refresh_rejects_only_non_refreshable_explicit_tokens(self):
         repo = _Repo()
         refresh_svc = _RefreshService()
 
         with self.assertRaises(ValidationError) as cm:
             await batch_refresh(
-                BatchRequest(tokens=["disabled-token"]),
+                BatchRequest(tokens=["expired-token"]),
                 async_mode=False,
                 all_manageable=False,
                 concurrency=None,
@@ -105,8 +110,62 @@ class AdminBatchReviewFixTests(unittest.IsolatedAsyncioTestCase):
                 refresh_svc=refresh_svc,
             )
 
-        self.assertIn("No manageable tokens available", str(cm.exception))
+        self.assertIn("No refreshable tokens available", str(cm.exception))
         self.assertEqual(refresh_svc.refreshed_tokens, [])
+
+    def test_disabled_is_refreshable_but_not_manageable(self):
+        disabled = AccountRecord(token="disabled-token", status=AccountStatus.DISABLED)
+        expired = AccountRecord(token="expired-token", status=AccountStatus.EXPIRED)
+        self.assertFalse(is_manageable(disabled))
+        self.assertTrue(is_refreshable(disabled))
+        self.assertFalse(is_refreshable(expired))
+
+
+class PoolInferenceTests(unittest.TestCase):
+    def _win(self, total: int) -> QuotaWindow:
+        return QuotaWindow(
+            remaining=total,
+            total=total,
+            window_seconds=7200,
+            reset_at=None,
+            synced_at=None,
+            source=QuotaSource.REAL,
+        )
+
+    def test_unknown_paid_auto_and_expert_totals_infer_super(self):
+        self.assertEqual(
+            _infer_pool_from_live_windows({
+                0: self._win(25),
+                1: self._win(70),
+                2: self._win(10),
+            }),
+            "super",
+        )
+
+    def test_unknown_paid_with_heavy_window_stays_super(self):
+        self.assertEqual(
+            _infer_pool_from_live_windows({
+                0: self._win(25),
+                1: self._win(70),
+                2: self._win(10),
+                3: self._win(20),
+            }),
+            "super",
+        )
+
+    def test_catalog_heavy_totals_infer_heavy(self):
+        self.assertEqual(
+            _infer_pool_from_live_windows({
+                0: self._win(150),
+                1: self._win(400),
+                2: self._win(150),
+                3: self._win(20),
+            }),
+            "heavy",
+        )
+
+    def test_fast_only_does_not_infer_paid_pool(self):
+        self.assertIsNone(_infer_pool_from_live_windows({1: self._win(30)}))
 
 
 class RedisRepositoryReviewFixTests(unittest.IsolatedAsyncioTestCase):
@@ -167,6 +226,17 @@ class AdminTokenTaskReviewFixTests(unittest.IsolatedAsyncioTestCase):
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
         getattr(admin_tokens, "_background_tasks", set()).clear()
+
+    def test_quota_brief_includes_grok_4_3(self):
+        brief = admin_tokens._quota_brief({
+            "auto": {"remaining": 1, "total": 25, "source": 1},
+            "grok_4_3": {"remaining": 8, "total": 50, "source": 1},
+            "console": {"remaining": 0, "total": 0, "source": 0},
+        })
+        self.assertIn("grok_4_3", brief)
+        self.assertEqual(brief["grok_4_3"]["remaining"], 8)
+        self.assertEqual(brief["grok_4_3"]["total"], 50)
+        self.assertEqual(brief["grok_4_3"]["source"], 1)
 
     async def test_fire_and_forget_keeps_task_until_completion(self):
         release = asyncio.Event()

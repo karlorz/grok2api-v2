@@ -566,6 +566,7 @@
     .q-b { background:#fdf2f7; color:#be3f7f }
     .q-c { background:#f0faf4; color:#2e7d52 }
     .q-z { background:#f6f6f6; color:#a0a0a6 }
+    .q-pill.q-unsynced { border:1px dashed #c8c8c8 }
 
     /* Token monospace */
     .tok { font-family:ui-monospace,monospace; font-size:12px; color:#333 }
@@ -1205,7 +1206,11 @@ async function _api(method, path, body) {
     headers: { ...(body != null && { 'Content-Type': 'application/json' }), Authorization: `Bearer ${key}` },
     ...(body != null && { body: JSON.stringify(body) }),
   });
-  if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.detail || r.status); }
+  if (!r.ok) {
+    const d = await r.json().catch(() => ({}));
+    const msg = (d.error && d.error.message) || d.detail || d.message || r.status;
+    throw new Error(typeof msg === 'string' ? msg : String(r.status));
+  }
   return r.json();
 }
 
@@ -1532,8 +1537,8 @@ function rowHtml(t) {
         </button>
       </div></td>
     <td class="table-center"><span class="badge badge-${t.pool||'basic'}">${xe(poolLabel(t.pool || 'basic'))}</span></td>
-    <td class="table-center">${statusBadge(t.status)}</td>
-    <td data-quota-only><div class="quota-cell">${qpills(q)}</div></td>
+    <td class="table-center">${statusBadge(t.status, t)}</td>
+    <td data-quota-only><div class="quota-cell" data-tip="${xe(t.last_sync_at ? `${tr('account.lastSync', null, '上次同步')} ${fmtDate(t.last_sync_at)}` : tr('account.neverSynced', null, '从未同步真实配额'))}">${qpills(q)}</div></td>
     <td class="table-center" style="font-variant-numeric:tabular-nums;color:#8f8f8f">${success}</td>
     <td class="table-center" style="font-variant-numeric:tabular-nums;color:#9a9a9a">${fail}</td>
     <td class="table-center" style="font-variant-numeric:tabular-nums;color:#9a9a9a">${fmtRate(success, fail)}</td>
@@ -1560,10 +1565,10 @@ function rowHtml(t) {
 
 function qpills(q) {
   const modes = [
-    ['auto',     'A', 'q-a', true],
+    ['auto',     'A', 'q-a', false],
     ['fast',     'F', 'q-f', true],
-    ['expert',   'E', 'q-e', true],
-    ['heavy',    'H', 'q-h', true],
+    ['expert',   'E', 'q-e', false],
+    ['heavy',    'H', 'q-h', false],
     ['grok_4_3', 'B', 'q-b', false],
     ['console',  'C', 'q-c', false],
   ];
@@ -1574,7 +1579,13 @@ function qpills(q) {
       return `<span class="q-pill q-z" data-tip="${xe(tr(`account.mode.${m}`, null, m))}: 0">${l}:0</span>`;
     }
     const r = win.remaining ?? null;
-    return `<span class="q-pill ${r ? c : 'q-z'}" data-tip="${xe(`${tr(`account.mode.${m}`, null, m)}: ${r ?? tr('account.unknown', null, '未知')}/${win.total ?? '?'}`)}">${l}:${r ?? '?'}</span>`;
+    const t = win.total ?? null;
+    if (!showEmpty && (t === 0 || t == null) && (r === 0 || r == null)) return '';
+    const unsynced = Number(win.source ?? 0) === 0;
+    const cls = unsynced ? `${r ? c : 'q-z'} q-unsynced` : (r ? c : 'q-z');
+    const shown = t != null ? `${l}:${r ?? '?'}/${t}` : `${l}:${r ?? '?'}`;
+    const tip = `${tr(`account.mode.${m}`, null, m)}: ${r ?? tr('account.unknown', null, '未知')}/${t ?? '?'}${unsynced ? ` (${tr('account.quotaUnsynced', null, '默认值，未同步')})` : ''}`;
+    return `<span class="q-pill ${cls}" data-tip="${xe(tip)}">${shown}</span>`;
   }).join('');
 }
 
@@ -1662,7 +1673,7 @@ function fmtDate(d) {
     ? tr('account.na', null, '—')
     : dt.toLocaleDateString(I18n.getLang() === 'en' ? 'en-US' : 'zh-CN', {month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
 }
-function statusBadge(s) {
+function statusBadge(s, t) {
   const m = {
     active:['badge-active', tr('account.status.active', null, '正常')],
     cooling:['badge-cooling', tr('account.status.cooling', null, '限流')],
@@ -1671,7 +1682,9 @@ function statusBadge(s) {
     invalid:['badge-invalid', tr('account.status.invalid', null, '异常')],
   };
   const [cls, label] = m[s] || ['badge-invalid', s || tr('account.unknown', null, '未知')];
-  return `<span class="badge ${cls}">${label}</span>`;
+  const reason = t && [t.state_reason, t.last_fail_reason].filter(Boolean).join(' / ');
+  const tip = reason ? ` data-tip="${xe(reason)}"` : '';
+  return `<span class="badge ${cls}"${tip}>${label}</span>`;
 }
 async function copy(t) {
   try { await navigator.clipboard.writeText(t); showToast(tr('account.copied', null, '已复制'), 'success'); }

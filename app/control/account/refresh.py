@@ -19,7 +19,7 @@ from .quota_defaults import (
     supported_mode_ids,
     supports_mode,
 )
-from .state_machine import is_manageable
+from .state_machine import is_manageable, is_refreshable
 
 if TYPE_CHECKING:
     from .repository import AccountRepository
@@ -71,6 +71,22 @@ def _infer_pool_from_live_windows(windows: dict[int, QuotaWindow]) -> str | None
             return "heavy"
         if win.total == 50:
             return "super"
+
+    # Paid accounts with non-catalog totals (e.g. auto=25, fast=70, expert=10)
+    # still expose auto/expert windows. Basic never does.
+    # Do not treat a leftover heavy window (often total=20) as Heavy: that
+    # mislabels Super-like entitlements. Heavy only from catalog 150 totals.
+    expert_win = windows.get(2)
+    grok43_win = windows.get(4)
+    if any(
+        win is not None and win.total == 150
+        for win in (auto_win, expert_win, grok43_win)
+    ):
+        return "heavy"
+    if (auto_win is not None and auto_win.total) or (
+        expert_win is not None and expert_win.total
+    ):
+        return "super"
     return None
 
 
@@ -244,7 +260,7 @@ class AccountRefreshService:
 
     async def refresh_tokens(self, tokens: list[str]) -> RefreshResult:
         """Explicit refresh for a list of tokens (admin / manual trigger)."""
-        records = [r for r in await self._repo.get_accounts(tokens) if is_manageable(r)]
+        records = [r for r in await self._repo.get_accounts(tokens) if is_refreshable(r)]
         concurrency = get_config("account.refresh.usage_concurrency", 15)
         results = await run_batch(
             records,
