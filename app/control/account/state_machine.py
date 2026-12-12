@@ -133,6 +133,23 @@ def is_manageable(record: AccountRecord, *, now: int | None = None) -> bool:
     return status in (AccountStatus.ACTIVE, AccountStatus.COOLING)
 
 
+def is_refreshable(record: AccountRecord, *, now: int | None = None) -> bool:
+    """Return True if an explicit usage refresh should be attempted.
+
+    Scheduled maintenance still uses ``is_manageable`` (active/cooling only).
+    Disabled accounts stay out of the pool, but operators can probe live
+    quota from the account table. Expired or deleted credentials cannot.
+    """
+    if record.is_deleted():
+        return False
+    status = derive_status(record, now=now)
+    return status in (
+        AccountStatus.ACTIVE,
+        AccountStatus.COOLING,
+        AccountStatus.DISABLED,
+    )
+
+
 # ---------------------------------------------------------------------------
 # State transition
 # ---------------------------------------------------------------------------
@@ -328,6 +345,7 @@ __all__ = [
     "derive_status",
     "is_selectable",
     "is_manageable",
+    "is_refreshable",
     "apply_feedback",
     "clear_failures",
 ]

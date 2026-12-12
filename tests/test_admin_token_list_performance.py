@@ -108,7 +108,9 @@ class AdminTokenListPerformanceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(items[0]["status"], "active")
         self.assertEqual(items[0]["use_count"], 3)
         self.assertEqual(items[0]["fail_count"], 2)
-        self.assertEqual(items[0]["quota"]["console"], {"remaining": 4, "total": 5})
+        self.assertEqual(items[0]["quota"]["console"], {"remaining": 4, "total": 5, "source": 0})
+        self.assertIn("state_reason", items[0])
+        self.assertIn("last_fail_reason", items[0])
         self.assertEqual(items[0]["tags"], ["nsfw"])
         self.assertNotIn("ext", items[0])
 
@@ -130,8 +132,8 @@ class AdminTokenListPerformanceTests(unittest.IsolatedAsyncioTestCase):
             items = await repo.list_token_payloads()
 
         self.assertEqual(len(items), 1)
-        self.assertEqual(items[0]["quota"]["auto"], {"remaining": 0, "total": 0})
-        self.assertEqual(items[0]["quota"]["console"], {"remaining": 0, "total": 0})
+        self.assertEqual(items[0]["quota"]["auto"], {"remaining": 0, "total": 0, "source": 0})
+        self.assertEqual(items[0]["quota"]["console"], {"remaining": 0, "total": 0, "source": 0})
 
     async def test_local_repository_initializes_live_updated_index(self):
         with tempfile.TemporaryDirectory() as tmp:
